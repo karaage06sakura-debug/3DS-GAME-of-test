@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=320, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>3DS Mini Games</title>
+<style>
+  * {
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: rgba(0,0,0,0);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  body {
+    background-color: #111;
+    color: #fff;
+    font-family: sans-serif;
+    width: 320px;
+    margin: 0 auto;
+    overflow-x: hidden;
+  }
+  /* 上画面エリア（3DSの画面比率に合わせた表示領域） */
+  #top-screen {
+    width: 320px;
+    height: 210px;
+    background-color: #000;
+    position: relative;
+    border-bottom: 2px solid #444;
+    text-align: center;
+  }
+  canvas {
+    display: block;
+    margin: 0 auto;
+    background-color: #222;
+  }
+  /* 下画面エリア（タッチ操作＆ゲーム切替） */
+  #bottom-screen {
+    width: 320px;
+    height: 225px;
+    background-color: #222;
+    position: relative;
+  }
+  .tab-bar {
+    width: 100%;
+    height: 36px;
+    background-color: #333;
+    border-bottom: 1px solid #555;
+  }
+  .tab-btn {
+    width: 50%;
+    height: 36px;
+    float: left;
+    border: none;
+    background-color: #333;
+    color: #aaa;
+    font-size: 13px;
+    font-weight: bold;
+  }
+  .tab-btn.active {
+    background-color: #0078d7;
+    color: #fff;
+  }
+  /* コントローラーUI */
+  .controls {
+    position: relative;
+    width: 320px;
+    height: 188px;
+  }
+  /* 十字キー（D-Pad） */
+  .dpad-btn {
+    position: absolute;
+    width: 48px;
+    height: 48px;
+    background-color: #444;
+    border: 2px solid #666;
+    color: #fff;
+    font-size: 18px;
+    font-weight: bold;
+    border-radius: 6px;
+  }
+  .dpad-btn:active {
+    background-color: #777;
+  }
+  #btn-up    { left: 62px;  top: 16px; }
+  #btn-down  { left: 62px;  top: 116px; }
+  #btn-left  { left: 12px;  top: 66px; }
+  #btn-right { left: 112px; top: 66px; }
+
+  /* Aボタン（アクション・ジャンプ） */
+  #btn-action {
+    position: absolute;
+    right: 22px;
+    top: 44px;
+    width: 96px;
+    height: 96px;
+    border-radius: 48px;
+    background-color: #d9381e;
+    border: 3px solid #ff6b52;
+    color: #fff;
+    font-size: 20px;
+    font-weight: bold;
+  }
+  #btn-action:active {
+    background-color: #ff5533;
+  }
+  .hint {
+    position: absolute;
+    bottom: 4px;
+    width: 100%;
+    text-align: center;
+    font-size: 10px;
+    color: #999;
+  }
+</style>
+</head>
+<body>
+
+  <!-- 上画面：ゲーム描画 -->
+  <div id="top-screen">
+    <canvas id="gameCanvas" width="320" height="210"></canvas>
+  </div>
+
+  <!-- 下画面：ゲーム切替＆タッチボタン -->
+  <div id="bottom-screen">
+    <div class="tab-bar">
+      <button id="tab-flappy" class="tab-btn active" onclick="switchGame('flappy')">フラッピー</button>
+      <button id="tab-snake" class="tab-btn" onclick="switchGame('snake')">ヘビゲーム</button>
+    </div>
+
+    <div class="controls">
+      <!-- 十字ボタン -->
+      <button id="btn-up" class="dpad-btn" ontouchstart="handleDir('UP'); return false;" onclick="handleDir('UP')">▲</button>
+      <button id="btn-down" class="dpad-btn" ontouchstart="handleDir('DOWN'); return false;" onclick="handleDir('DOWN')">▼</button>
+      <button id="btn-left" class="dpad-btn" ontouchstart="handleDir('LEFT'); return false;" onclick="handleDir('LEFT')">◀</button>
+      <button id="btn-right" class="dpad-btn" ontouchstart="handleDir('RIGHT'); return false;" onclick="handleDir('RIGHT')">▶</button>
+
+      <!-- Aボタン -->
+      <button id="btn-action" ontouchstart="handleAction(); return false;" onclick="handleAction()">A / JUMP</button>
+
+      <div class="hint">3DS十字キー / Aボタン / タッチ操作対応</div>
+    </div>
+  </div>
+
+<script>
+  var canvas = document.getElementById('gameCanvas');
+  var ctx = canvas.getContext('2d');
+  var W = 320;
+  var H = 210;
+
+  var currentGame = 'flappy'; // 'flappy' or 'snake'
+  var gameLoopId = null;
+
+  // ============================
+  // 共通ユーティリティ
+  // ============================
+  function switchGame(mode) {
+    currentGame = mode;
+    document.getElementById('tab-flappy').className = (mode === 'flappy') ? 'tab-btn active' : 'tab-btn';
+    document.getElementById('tab-snake').className = (mode === 'snake') ? 'tab-btn active' : 'tab-btn';
+    if (gameLoopId) {
+      clearInterval(gameLoopId);
+    }
+    if (mode === 'flappy') {
+      initFlappy();
+      gameLoopId = setInterval(updateFlappy, 33); // 約30fps（3DSで安定する速度）
+    } else {
+      initSnake();
+      gameLoopId = setInterval(updateSnake, 130); // ヘビの移動速度
+    }
+  }
+
+  // 3DS物理キー入力（十字キー:37-40, Aボタン:13）
+  document.onkeydown = function(e) {
+    var key = e.keyCode || e.which;
+    if (key === 38) { handleDir('UP'); e.preventDefault(); }
+    else if (key === 40) { handleDir('DOWN'); e.preventDefault(); }
+    else if (key === 37) { handleDir('LEFT'); e.preventDefault(); }
+    else if (key === 39) { handleDir('RIGHT'); e.preventDefault(); }
+    else if (key === 13 || key === 32) { handleAction(); e.preventDefault(); }
+  };
+
+  function handleDir(dir) {
+    if (currentGame === 'flappy') {
+      if (dir === 'UP') {
+        handleAction();
+      }
+    } else if (currentGame === 'snake') {
+      if (snakeState === 'PLAYING') {
+        if (dir === 'UP' && snakeDir !== 'DOWN') snakeNextDir = 'UP';
+        if (dir === 'DOWN' && snakeDir !== 'UP') snakeNextDir = 'DOWN';
+        if (dir === 'LEFT' && snakeDir !== 'RIGHT') snakeNextDir = 'LEFT';
+        if (dir === 'RIGHT' && snakeDir !== 'LEFT') snakeNextDir = 'RIGHT';
+      }
+    }
+  }
+
+  function handleAction() {
+    if (currentGame === 'flappy') {
+      if (flappyState === 'START' || flappyState === 'GAMEOVER') {
+        resetFlappy();
+        flappyState = 'PLAYING';
+        birdVy = -4.8;
+      } else if (flappyState === 'PLAYING') {
+        birdVy = -4.8;
+      }
+    } else if (currentGame === 'snake') {
+      if (snakeState === 'START' || snakeState === 'GAMEOVER') {
+        resetSnake();
+        snakeState = 'PLAYING';
+      }
+    }
+  }
+
+  // ============================
+  // 1. フラッピーバード
+  // ============================
+  var flappyState = 'START';
+  var birdY, birdVy, flappyScore, flappyBest = 0;
+  var pipes = [];
+  var frameCount = 0;
+
+  function initFlappy() {
+    flappyState = 'START';
+    resetFlappy();
+  }
+
+  function resetFlappy() {
+    birdY = 100;
+    birdVy = 0;
+    flappyScore = 0;
+    pipes = [];
+    frameCount = 0;
+  }
+
+  function updateFlappy() {
+    // 背景
+    ctx.fillStyle = '#4ec0ca';
+    ctx.fillRect(0, 0, W, H);
+
+    // 地面
+    ctx.fillStyle = '#ded895';
+    ctx.fillRect(0, H - 20, W, 20);
+    ctx.fillStyle = '#73bf2e';
+    ctx.fillRect(0, H - 24, W, 4);
+
+    if (flappyState === 'PLAYING') {
+      frameCount++;
+      birdVy += 0.35; // 重力
+      birdY += birdVy;
+
+      // パイプ生成
+      if (frameCount % 55 === 0) {
+        var gapY = 35 + Math.floor(Math.random() * 85);
+        pipes.push({ x: W, gapY: gapY, passed: false });
+      }
+
+      // パイプ移動と当たり判定
+      for (var i = pipes.length - 1; i >= 0; i--) {
+        var p = pipes[i];
+        p.x -= 2.8;
+
+        // スコア加算
+        if (!p.passed && p.x + 26 < 60) {
+          p.passed = true;
+          flappyScore++;
+          if (flappyScore > flappyBest) flappyBest = flappyScore;
+        }
+
+        // 当たり判定（鳥 X:60, 幅16, 高さ14 / パイプ幅28, 隙間66）
+        if (60 + 14 > p.x && 60 < p.x + 28) {
+          if (birdY < p.gapY || birdY + 14 > p.gapY + 66) {
+            flappyState = 'GAMEOVER';
+          }
+        }
+
+        if (p.x < -30) {
+          pipes.splice(i, 1);
+        }
+      }
+
+      // 天井・地面判定
+      if (birdY < 0) birdY = 0;
+      if (birdY + 14 > H - 24) {
+        birdY = H - 38;
+        flappyState = 'GAMEOVER';
+      }
+    }
+
+    // パイプ描画
+    ctx.fillStyle = '#73bf2e';
+    for (var j = 0; j < pipes.length; j++) {
+      var pipe = pipes[j];
+      ctx.fillRect(pipe.x, 0, 28, pipe.gapY);
+      ctx.fillRect(pipe.x, pipe.gapY + 66, 28, H - 24 - (pipe.gapY + 66));
+    }
+
+    // 鳥描画
+    ctx.fillStyle = '#f8e71c';
+    ctx.fillRect(60, birdY, 16, 14);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(70, birdY + 2, 4, 4);
+    ctx.fillStyle = '#e65100';
+    ctx.fillRect(74, birdY + 7, 5, 4);
+
+    // スコア表示
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('SCORE: ' + flappyScore, 10, 22);
+    ctx.textAlign = 'right';
+    ctx.fillText('BEST: ' + flappyBest, W - 10, 22);
+
+    // メッセージ
+    if (flappyState === 'START') {
+      drawOverlay('FLAPPY 3DS', 'Aボタン または ▲ でスタート');
+    } else if (flappyState === 'GAMEOVER') {
+      drawOverlay('GAME OVER', 'Aボタン でリトライ');
+    }
+  }
+
+  // ============================
+  // 2. スネークゲーム（蛇ゲーム）
+  // ============================
+  var snakeState = 'START';
+  var grid = 10;
+  var cols = W / grid; // 32
+  var rows = H / grid; // 21
+  var snake = [];
+  var snakeDir = 'RIGHT';
+  var snakeNextDir = 'RIGHT';
+  var food = { x: 15, y: 10 };
+  var snakeScore = 0;
+  var snakeBest = 0;
+
+  function initSnake() {
+    snakeState = 'START';
+    resetSnake();
+    drawSnake();
+  }
+
+  function resetSnake() {
+    snake = [
+      { x: 8, y: 10 },
+      { x: 7, y: 10 },
+      { x: 6, y: 10 }
+    ];
+    snakeDir = 'RIGHT';
+    snakeNextDir = 'RIGHT';
+    snakeScore = 0;
+    spawnFood();
+  }
+
+  function spawnFood() {
+    food.x = Math.floor(Math.random() * cols);
+    food.y = Math.floor(Math.random() * (rows - 2)) + 2; // 上部スコア欄を避ける
+  }
+
+  function updateSnake() {
+    if (snakeState === 'PLAYING') {
+      snakeDir = snakeNextDir;
+      var head = { x: snake[0].x, y: snake[0].y };
+
+      if (snakeDir === 'UP') head.y--;
+      if (snakeDir === 'DOWN') head.y++;
+      if (snakeDir === 'LEFT') head.x--;
+      if (snakeDir === 'RIGHT') head.x++;
+
+      // 壁衝突判定
+      if (head.x < 0 || head.x >= cols || head.y < 2 || head.y >= rows) {
+        snakeState = 'GAMEOVER';
+        drawSnake();
+        return;
+      }
+
+      // 自分自身との衝突判定
+      for (var i = 0; i < snake.length; i++) {
+        if (head.x === snake[i].x && head.y === snake[i].y) {
+          snakeState = 'GAMEOVER';
+          drawSnake();
+          return;
+        }
+      }
+
+      snake.unshift(head);
+
+      // エサ取得判定
+      if (head.x === food.x && head.y === food.y) {
+        snakeScore += 10;
+        if (snakeScore > snakeBest) snakeBest = snakeScore;
+        spawnFood();
+      } else {
+        snake.pop();
+      }
+    }
+    drawSnake();
+  }
+
+  function drawSnake() {
+    // 背景
+    ctx.fillStyle = '#1b261b';
+    ctx.fillRect(0, 0, W, H);
+
+    // 上部ステータスバー
+    ctx.fillStyle = '#0f170f';
+    ctx.fillRect(0, 0, W, 20);
+
+    // エサ描画
+    ctx.fillStyle = '#ff3b30';
+    ctx.fillRect(food.x * grid + 1, food.y * grid + 1, grid - 2, grid - 2);
+
+    // ヘビ描画
+    for (var i = 0; i < snake.length; i++) {
+      ctx.fillStyle = (i === 0) ? '#a4ff4f' : '#4cd964';
+      ctx.fillRect(snake[i].x * grid + 1, snake[i].y * grid + 1, grid - 2, grid - 2);
+    }
+
+    // スコア表示
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('SCORE: ' + snakeScore, 8, 15);
+    ctx.textAlign = 'right';
+    ctx.fillText('BEST: ' + snakeBest, W - 8, 15);
+
+    if (snakeState === 'START') {
+      drawOverlay('SNAKE 3DS', 'Aボタンでスタート / 十字キーで移動');
+    } else if (snakeState === 'GAMEOVER') {
+      drawOverlay('GAME OVER', 'Aボタン でリトライ');
+    }
+  }
+
+  // オーバーレイ表示
+  function drawOverlay(title, sub) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+    ctx.fillRect(30, 65, W - 60, 80);
+    ctx.strokeStyle = '#fff';
+    ctx.strokeRect(30, 65, W - 60, 80);
+
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, W / 2, 98);
+
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = '#ddd';
+    ctx.fillText(sub, W / 2, 125);
+  }
+
+  // 初期起動
+  switchGame('flappy');
+</script>
+</body>
+</html>
